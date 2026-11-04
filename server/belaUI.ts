@@ -19,6 +19,7 @@ import { checkExecPath } from "./helpers/exec.ts";
 import killall from "./helpers/killall.ts";
 import { logger } from "./helpers/logger.ts";
 import { initShutdown } from "./helpers/shutdown.ts";
+
 import { loadConfig } from "./modules/config.ts";
 import { initRTMPIngestStats } from "./modules/ingest/rtmp.ts";
 import { initSRTIngest } from "./modules/ingest/srt.ts";
@@ -31,10 +32,10 @@ import { setup } from "./modules/setup.ts";
 import { updateAudioDevices } from "./modules/streaming/audio.ts";
 import { checkCamlinkUsb2 } from "./modules/streaming/camlink.ts";
 import { initPipelines } from "./modules/streaming/pipelines.ts";
-import { setSrtlaIpList } from "./modules/streaming/srtla.ts";
 import {
 	belacoderExec,
 	initAutostart,
+	shutdown,
 	srtlaSendExec,
 } from "./modules/streaming/streamloop.ts";
 import { initRevisions } from "./modules/system/revisions.ts";
@@ -55,10 +56,7 @@ checkExecPath(belacoderExec);
 checkExecPath(srtlaSendExec);
 
 loadConfig();
-initShutdown(
-	() => setSrtlaIpList([]),
-	(error) => logger.error(error),
-);
+initShutdown(shutdown, (error) => logger.error(error));
 
 initRemote();
 initPipelines();
