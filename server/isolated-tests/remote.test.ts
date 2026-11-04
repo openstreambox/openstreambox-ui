@@ -26,6 +26,14 @@ const { setup } = await import("../modules/setup.ts");
 setup.remote_endpoint_host = "remote.example";
 setup.remote_endpoint_path = "/ws/remote";
 setup.remote_endpoint_secure = true;
+const interfaces = await import("../modules/network/network-interfaces.ts");
+let uplink: { ip?: string; ipv6?: string } = {};
+mock.module("../modules/network/network-interfaces.ts", () => ({
+	...interfaces,
+	getNetworkInterfaces: () => ({
+		wwan0: { ...uplink, enabled: true, error: 0 },
+	}),
+}));
 const { getConfig } = await import("../modules/config.ts");
 const { initRemote } = await import("../modules/remote/remote.ts");
 
@@ -40,12 +48,13 @@ test("with working DNS the connection is made by name", async () => {
 	expect(connections[0]?.url).toBe("wss://remote.example/ws/remote");
 });
 
-for (const [address, url] of [
-	["192.0.2.5", "wss://192.0.2.5/ws/remote"],
-	["2001:db8::5", "wss://[2001:db8::5]/ws/remote"],
+for (const [address, url, source] of [
+	["192.0.2.5", "wss://192.0.2.5/ws/remote", { ip: "192.0.2.10" }],
+	["2001:db8::5", "wss://[2001:db8::5]/ws/remote", { ipv6: "2001:db8:1::10" }],
 ] as const) {
 	test(`the cached address ${address} is used under the service's name`, async () => {
 		answer = { addrs: [address], fromCache: true };
+		uplink = source;
 		await initRemote();
 		expect(connections).toEqual([
 			{

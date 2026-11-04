@@ -53,6 +53,12 @@ import { NETIF_ERR_DUPIPV4, NETIF_ERR_HOTSPOT } from "./interface-addresses.ts";
 export { NETIF_ERR_DUPIPV4, NETIF_ERR_HOTSPOT } from "./interface-addresses.ts";
 
 import {
+	type IpInterface,
+	interfaceAddresses,
+	prefixNetmask,
+	selectIpv6,
+} from "./interface-discovery.ts";
+import {
 	isIgnoredInterfaceName,
 	isWifiInterfaceName,
 } from "./interface-filter.ts";
@@ -84,9 +90,9 @@ export function initNetworkInterfaceMonitoring() {
 
 function updateNetif() {
 	const poll = interfaceState.beginPoll();
-	exec("ifconfig", (error, stdout) => {
+	exec("ip -j -s addr", (error, stdout) => {
 		if (error) {
-			logger.error(`Error getting ifconfig: ${error.message}`);
+			logger.error(`Error getting interface addresses: ${error.message}`);
 			return;
 		}
 
@@ -95,40 +101,38 @@ function updateNetif() {
 		let intsChanged = false;
 		const newInterfaces: Record<string, NetworkInterface> = Object.create(null);
 
-		wifiDeviceListStartUpdate();
+		let interfaces: IpInterface[];
+		try {
+			interfaces = JSON.parse(stdout);
+		} catch (error) {
+			logger.error(error);
+			return;
+		}
 
-		const interfaces = stdout.split("\n\n");
+		wifiDeviceListStartUpdate();
 
 		for (const int of interfaces) {
 			try {
-				const name = int.split(":")[0] ?? "";
+				const name = int.ifname;
 
 				if (isIgnoredInterfaceName(name)) continue;
 
-				const inetAddrMatch = int.match(/inet (\d+\.\d+\.\d+\.\d+)/);
-				const inetAddr = inetAddrMatch?.[1];
-
-				const netmaskMatch = int.match(/netmask (\d+\.\d+\.\d+\.\d+)/);
-				const netmask = netmaskMatch?.[1];
-
-				const flags = (int.match(/flags=\d+<([A-Z,]+)>/)?.[1] ?? "").split(",");
-				const isRunning = flags.includes("RUNNING");
-
+				const addresses = interfaceAddresses(int);
+				const ipv4 = addresses.find((a) => a.family === "inet");
+				const inetAddr = ipv4?.address;
+				const ipv6 = selectIpv6(addresses);
+				const netmask = ipv4 ? prefixNetmask(ipv4.prefixLength) : undefined;
+				const isRunning = int.flags.includes("LOWER_UP");
 				// update the list of WiFi devices
-				if (isWifiInterfaceName(name)) {
-					const hwAddr = int.match(/ether ([0-9a-f:]+)/);
-					if (hwAddr?.[1]) {
-						wifiDeviceListAdd(name, hwAddr[1], isRunning ? inetAddr : null);
-					}
+				if (isWifiInterfaceName(name) && int.address) {
+					wifiDeviceListAdd(
+						name,
+						int.address,
+						isRunning ? (inetAddr ?? ipv6) : null,
+					);
 				}
-
 				if (!isRunning) continue;
-
-				const txBytesMatch = int.match(/TX packets \d+ {2}bytes \d+/);
-				const txBytes = Number.parseInt(
-					(txBytesMatch?.[0] ?? "").split(" ").pop() ?? "0",
-					10,
-				);
+				const txBytes = int.stats64?.tx.bytes ?? 0;
 
 				let tp = 0;
 				if (netif[name]) {
@@ -139,6 +143,8 @@ function updateNetif() {
 				const error = netif[name] ? netif[name].error : 0;
 				newInterfaces[name] = {
 					ip: inetAddr,
+					ipv6,
+					addresses,
 					netmask,
 					txb: txBytes,
 					tp,
@@ -147,11 +153,15 @@ function updateNetif() {
 				};
 
 				// Detect interfaces that are new or with a different address
-				if (!netif[name] || netif[name].ip !== inetAddr) {
+				if (
+					!netif[name] ||
+					netif[name].ip !== inetAddr ||
+					netif[name].ipv6 !== ipv6
+				) {
 					intsChanged = true;
 				}
 			} catch (err) {
-				logger.error(`Error parsing ifconfig: ${err}`);
+				logger.error(`Error parsing interface addresses: ${err}`);
 			}
 		}
 
@@ -265,7 +275,7 @@ export function netIfGetErrorMsg(i: NetworkInterface) {
 }
 
 type NetworkInterfaceResponseMessage = {
-	[key: string]: Pick<NetworkInterface, "ip" | "tp" | "enabled"> & {
+	[key: string]: Pick<NetworkInterface, "ip" | "ipv6" | "tp" | "enabled"> & {
 		error?: string;
 	};
 };
@@ -279,6 +289,7 @@ export function netIfBuildMsg() {
 
 		m[i] = {
 			ip: networkInterface.ip,
+			ipv6: !networkInterface.ip ? networkInterface.ipv6 : undefined,
 			tp: networkInterface.tp,
 			enabled: networkInterface.enabled,
 		};
@@ -294,8 +305,8 @@ function countActiveNetif() {
 	const netif = interfaceState.interfaces;
 	let count = 0;
 	for (const int in netif) {
-		// srtla_send can only use links with an IPv4 address
-		if (netif[int]?.enabled && netif[int].ip) count++;
+		// A link without an address cannot carry the stream
+		if (netif[int]?.enabled && (netif[int].ip ?? netif[int].ipv6)) count++;
 	}
 	return count;
 }
@@ -307,7 +318,7 @@ export function handleNetif(
 	const int = interfaceState.getInterface(msg.name);
 	if (!int) return;
 
-	if ((int.ip ?? "") !== (msg.ip ?? "")) return;
+	if ((int.ip ?? int.ipv6 ?? "") !== (msg.ip ?? "")) return;
 
 	if (msg.enabled === true || msg.enabled === false) {
 		if (msg.enabled) {
@@ -323,7 +334,7 @@ export function handleNetif(
 				return;
 			}
 		} else {
-			if (int.enabled && int.ip && countActiveNetif() === 1) {
+			if (int.enabled && (int.ip ?? int.ipv6) && countActiveNetif() === 1) {
 				notificationSend(
 					conn,
 					"netif_disable_all",

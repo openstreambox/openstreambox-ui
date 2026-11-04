@@ -1,3 +1,4 @@
+import { bracketHost } from "../../helpers/ip-addresses.ts";
 /*
     belaUI - web UI for the BELABOX project
     Copyright (C) 2020-2022 BELABOX project
@@ -33,8 +34,6 @@
   13 - wifi hotspot mode
   14 - support for the modem manager
 */
-
-import { isIPv6 } from "node:net";
 
 import WebSocket, { type RawData } from "ws";
 
@@ -204,7 +203,7 @@ async function remoteConnect() {
 	logger.info("remote: trying to connect");
 
 	const remoteWsUrl = new URL(
-		`${remoteEndpointProtocol}://${isIPv6(host) ? `[${host}]` : host}`,
+		`${remoteEndpointProtocol}://${bracketHost(host)}`,
 	);
 	remoteWsUrl.pathname = remoteEndpointPath;
 

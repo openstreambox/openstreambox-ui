@@ -15,7 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-type Link = { ip?: string; enabled: boolean; tp: number };
+type Link = { ip?: string; ipv6?: string; enabled: boolean; tp: number };
 
 export const toKbps = (bytesPerSecond: number) =>
 	Math.round((bytesPerSecond * 8) / 1024);
@@ -28,7 +28,7 @@ export function netifTotal(netifs: Record<string, Link>) {
 	for (const [name, link] of Object.entries(netifs)) {
 		// clat<N> translates IPv4 for a modem, which counts the same traffic again
 		if (!name.startsWith("clat")) kbps += toKbps(link.tp);
-		if (!link.ip) continue;
+		if (!link.ip && !link.ipv6) continue;
 		usable++;
 		if (link.enabled) enabled++;
 	}

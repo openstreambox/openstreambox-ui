@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Resolver } from "node:dns";
-import { dnsCacheResolve } from "../modules/network/dns.ts";
+import { dnsCacheResolve, resolveP } from "../modules/network/dns.ts";
 
 type Answer = { after: number; addresses?: string[] };
 type Callback = (error: Error | null, addresses: string[]) => void;
@@ -37,10 +37,10 @@ afterEach(() => {
 const IPV4 = { addresses: ["192.0.2.10"] };
 const IPV6 = { addresses: ["64:ff9b::c000:20a"] };
 
-test("a faster IPv6 answer does not replace the IPv4 address", async () => {
+test("both families are returned with IPv4 first", async () => {
 	answer({ after: 20, ...IPV4 }, { after: 0, ...IPV6 });
-	expect(await dnsCacheResolve("relay.example")).toEqual({
-		addrs: IPV4.addresses,
+	expect(await dnsCacheResolve("relay.example")).toMatchObject({
+		addrs: [...IPV4.addresses, ...IPV6.addresses],
 		fromCache: false,
 	});
 });
@@ -52,9 +52,9 @@ test("a faster answer without IPv6 addresses does not fail the lookup", async ()
 	);
 });
 
-test("the IPv4 address does not wait for a slow IPv6 answer", async () => {
+test("the IPv4 address is returned when the IPv6 answer is too late", async () => {
 	answer({ after: 0, ...IPV4 }, { after: 60_000, ...IPV6 });
-	expect((await dnsCacheResolve("relay.example")).addrs).toEqual(
+	expect(await resolveP("relay.example", undefined, undefined, 50)).toEqual(
 		IPV4.addresses,
 	);
 });

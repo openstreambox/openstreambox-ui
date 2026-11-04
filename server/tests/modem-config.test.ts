@@ -50,6 +50,10 @@ test("sanitizeModemConfigForNetworkManager clears manual fields when auto-APN is
 		};
 		const fields = sanitizeModemConfigForNetworkManager(config);
 		expect(fields).toEqual({
+			"ipv4.method": "auto",
+			"ipv6.method": "ignore",
+			"ipv4.may-fail": "yes",
+			"ipv6.may-fail": "yes",
 			"gsm.apn": "",
 			"gsm.username": "",
 			"gsm.password": "",
@@ -76,6 +80,10 @@ test("sanitizeModemConfigForNetworkManager preserves manual fields when auto-APN
 		};
 		const fields = sanitizeModemConfigForNetworkManager(config);
 		expect(fields).toEqual({
+			"ipv4.method": "auto",
+			"ipv6.method": "ignore",
+			"ipv4.may-fail": "yes",
+			"ipv6.may-fail": "yes",
 			"gsm.apn": "manual.apn",
 			"gsm.username": "bob",
 			"gsm.password": "pw",
