@@ -24,11 +24,17 @@ function kernel() {
 						],
 			);
 		const table = Number(args.at(-1));
-		if (args.includes("replace")) {
+		const [, object, action] = args;
+		if (object === "route" && (action === "replace" || action === "add")) {
 			if (args.includes(failDevice ?? "never")) throw new Error("timeout");
+			if (action === "add" && routes.has(table))
+				throw Object.assign(new Error("Command failed"), {
+					code: 2,
+					stderr: "RTNETLINK answers: File exists\n",
+				});
 			routes.add(table);
 		}
-		if (args.includes("add"))
+		if (object === "rule" && action === "add")
 			rules.set(table, args[args.indexOf("from") + 1] ?? "");
 		if (args.includes("del")) {
 			if (failRemove) throw new Error("permission denied");
@@ -100,7 +106,19 @@ test("refresh restores a default route removed by the kernel", async () => {
 	await k.router.update([a]);
 	expect(k.routes.size).toBe(1);
 	expect(k.rules.size).toBe(1);
-	expect(k.calls.filter((args) => args.includes("add"))).toHaveLength(1);
+	expect(
+		k.calls.filter((args) => args[1] === "rule" && args[2] === "add"),
+	).toHaveLength(1);
+});
+test("refresh leaves an existing route and its learned path MTU alone", async () => {
+	const k = kernel();
+	await k.router.update([a]);
+	const before = k.calls.length;
+	expect(await k.router.update([a])).toEqual(new Set([a.address]));
+	expect(
+		k.calls.slice(before).filter((args) => args.includes("replace")),
+	).toEqual([]);
+	expect(k.routes.size).toBe(1);
 });
 test("multipath default chooses the gateway on the source device", () => {
 	const defaults = [

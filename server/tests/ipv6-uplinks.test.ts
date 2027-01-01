@@ -118,9 +118,9 @@ test("IPv6 routing add, idempotence, change and removal", () => {
 			String(IPV6_ROUTING_BASE),
 		],
 	]);
-	expect(planIpv6Routing(added.routes, [source]).commands).toEqual(
-		added.commands.slice(0, 1),
-	);
+	expect(planIpv6Routing(added.routes, [source]).commands).toEqual([
+		["-6", "route", "add", ...(added.commands[0]?.slice(3) ?? [])],
+	]);
 	const changed = planIpv6Routing(added.routes, [
 		{ ...source, address: "2001:db8::3" },
 	]);

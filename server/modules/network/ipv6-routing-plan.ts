@@ -73,11 +73,13 @@ export function planIpv6Routing(
 		used.add(table);
 		const route = old ?? { ...source, table };
 		routes.push(route);
+		// Replacing an unchanged route would drop the path MTU learned for it
+		const action = old ? "add" : "replace";
 		for (const prefix of source.prefixes ?? [])
 			commands.push([
 				"-6",
 				"route",
-				"replace",
+				action,
 				prefix,
 				"dev",
 				source.device,
@@ -87,7 +89,7 @@ export function planIpv6Routing(
 		commands.push([
 			"-6",
 			"route",
-			"replace",
+			action,
 			"default",
 			...(source.gateway ? ["via", source.gateway] : []),
 			"dev",

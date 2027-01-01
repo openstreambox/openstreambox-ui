@@ -38,6 +38,14 @@ function alreadyRemoved(error: unknown) {
 		)
 	);
 }
+function alreadyInstalled(args: string[], error: unknown) {
+	const e = error as { stderr?: string; message?: string };
+	return (
+		args[1] === "route" &&
+		args[2] === "add" &&
+		/File exists/.test(e?.stderr ?? e?.message ?? "")
+	);
+}
 /** Owns only completed installations; failed partial installations remain cleanup work. */
 export class Ipv6Router {
 	private current: SourceRoute[] = [];
@@ -123,7 +131,10 @@ export class Ipv6Router {
 					args[2] !== "flush",
 			);
 			try {
-				for (const args of commands) await this.execute(args);
+				for (const args of commands)
+					await this.execute(args).catch((error) => {
+						if (!alreadyInstalled(args, error)) throw error;
+					});
 				installed.push(source);
 			} catch (error) {
 				this.log(error);
