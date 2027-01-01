@@ -137,7 +137,7 @@ export async function dnsCacheResolve(
 	input: string,
 	rrtype_?: string,
 	createResolver: () => Resolver = () => new Resolver(),
-): Promise<{ addrs: string[]; fromCache: boolean; fresh?: boolean }> {
+): Promise<{ addrs: string[]; fromCache: boolean }> {
 	const name = normalizeIp(input);
 	const rrtype = normalizeResolveType(rrtype_);
 	if (!rrtype && !isIP(name)) {
@@ -150,10 +150,11 @@ export async function dnsCacheResolve(
 		);
 		if (!good.length)
 			throw new Error("DNS query failed and no cached value is available");
+		// A cached record can be from another network, such as one with DNS64
+		const fresh = good.filter((r) => !r.fromCache);
 		return {
-			addrs: good.flatMap((r) => r.addrs),
-			fromCache: good.some((r) => r.fromCache),
-			fresh: good.some((r) => r.fresh ?? !r.fromCache),
+			addrs: (fresh.length ? fresh : good).flatMap((r) => r.addrs),
+			fromCache: !fresh.length,
 		};
 	}
 	const family = isIP(name);

@@ -46,8 +46,7 @@ try {
 		undefined,
 		() => new FakeResolver() as unknown as Resolver,
 	);
-	assert.equal(result.fromCache, true);
-	assert.equal(result.fresh, true);
+	assert.deepEqual(result, { addrs: ["192.0.2.1"], fromCache: false });
 	await dnsCacheValidate("receiver.invalid");
 	const cache = JSON.parse(readFileSync("dns_cache.json", "utf8"));
 	assert.deepEqual(cache["a:receiver.invalid"].results, ["192.0.2.1"]);

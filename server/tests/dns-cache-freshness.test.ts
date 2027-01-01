@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 for (const [name, fixture, message, argument] of [
 	[
-		"mixed fresh and cached DNS answers retain fresh A records",
+		"a fresh A record is used without a cached AAAA record of another network",
 		"dns-mixed-cache.ts",
 		"mixed DNS cache checks passed",
 	],
@@ -13,7 +13,7 @@ for (const [name, fixture, message, argument] of [
 		"probe literal checks passed",
 	],
 	[
-		"remote cached AAAA works with bonding disabled and validates mixed fresh DNS",
+		"remote cached AAAA works with bonding disabled and validates fresh DNS",
 		"remote-cache.ts",
 		"remote cache checks passed",
 	],

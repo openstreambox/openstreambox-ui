@@ -194,12 +194,10 @@ export async function remoteConnect(
 	if (!config.remote_key) return;
 
 	let fromCache = false;
-	let freshDns = false;
 	let host = remoteEndpointHost;
 	try {
 		const dnsRes = await dnsCacheResolve(remoteEndpointHost);
 		fromCache = dnsRes.fromCache;
-		freshDns = dnsRes.fresh ?? !fromCache;
 
 		if (fromCache) {
 			// A bonding toggle does not disable remote connectivity.
@@ -237,7 +235,7 @@ export async function remoteConnect(
 		logger.error(`remote error: ${err.message}`);
 	});
 	remoteWs.on("open", function () {
-		if (freshDns) {
+		if (!fromCache) {
 			dnsCacheValidate(remoteEndpointHost);
 		}
 

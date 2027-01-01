@@ -5,7 +5,7 @@ import type { URL } from "node:url";
 import type WebSocket from "ws";
 
 let addresses = ["2001:db8::1"];
-let fresh = false;
+let fromCache = true;
 let validations = 0;
 const sockets: FakeSocket[] = [];
 class FakeSocket extends EventEmitter {
@@ -32,7 +32,7 @@ mock.module("../../modules/setup.ts", () => ({
 	setup: { remote_endpoint_host: "receiver.invalid" },
 }));
 mock.module("../../modules/network/dns.ts", () => ({
-	dnsCacheResolve: async () => ({ addrs: addresses, fromCache: true, fresh }),
+	dnsCacheResolve: async () => ({ addrs: addresses, fromCache }),
 	dnsCacheValidate() {
 		validations++;
 	},
@@ -89,11 +89,11 @@ if (process.argv.includes("--ipv6-only")) {
 	sockets[0]?.emit("open");
 	assert.equal(validations, 0);
 	addresses = ["192.0.2.1", "2001:db8::1"];
-	fresh = true;
+	fromCache = false;
 	assert(networks.wan);
 	networks.wan.ip = "192.0.2.2";
 	await remoteConnect((url) => new FakeSocket(url) as unknown as WebSocket);
-	assert.equal(sockets[1]?.url.hostname, "192.0.2.1");
+	assert.equal(sockets[1]?.url.hostname, "receiver.invalid");
 	sockets[1]?.emit("open");
 	assert.equal(validations, 1);
 	console.log("remote cache checks passed");

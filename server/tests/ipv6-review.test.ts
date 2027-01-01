@@ -221,24 +221,24 @@ test("cached AAAA remains available without eligible streaming sources", async (
 	expect(cachedReceiverAddress(["2001:db8::1", "192.0.2.1"])).toBe("192.0.2.1");
 });
 
-test("probe targets validate fresh DNS even when another family is cached", async () => {
+test("probe targets validate fresh DNS and leave cached answers alone", async () => {
 	let validated = 0;
-	await buildProbeTargets(
-		{
-			interfaces: { wan: { ip: "192.0.2.2" } },
-			streaming: false,
-			relays: {
-				servers: { relay: { addr: "receiver.invalid", bcrp_port: 9000 } },
+	const build = (fromCache: boolean) =>
+		buildProbeTargets(
+			{
+				interfaces: { wan: { ip: "192.0.2.2" } },
+				streaming: false,
+				relays: {
+					servers: { relay: { addr: "receiver.invalid", bcrp_port: 9000 } },
+				},
 			},
-		},
-		async () => ({
-			addrs: ["192.0.2.1", "2001:db8::1"],
-			fromCache: true,
-			fresh: true,
-		}),
-		() => {
-			validated++;
-		},
-	);
+			async () => ({ addrs: ["192.0.2.1", "2001:db8::1"], fromCache }),
+			() => {
+				validated++;
+			},
+		);
+	await build(false);
+	expect(validated).toBe(1);
+	await build(true);
 	expect(validated).toBe(1);
 });

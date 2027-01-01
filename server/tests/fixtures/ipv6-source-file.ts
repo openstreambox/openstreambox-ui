@@ -31,7 +31,6 @@ mock.module("../../modules/network/ipv6-routing.ts", () => ({
 }));
 let cached = false;
 let cachedAnswers = ["2001:db8::1", "192.0.2.1"];
-let fresh = false;
 let validations = 0;
 mock.module("../../modules/network/dns.ts", () => ({
 	dnsCacheResolve: async (address: string) => ({
@@ -40,7 +39,6 @@ mock.module("../../modules/network/dns.ts", () => ({
 			: !isIP(address)
 				? ["2001:db8::1", "192.0.2.1"]
 				: [address],
-		fresh: cached ? fresh : undefined,
 		fromCache: cached,
 	}),
 	dnsCacheValidate: () => {
@@ -143,10 +141,10 @@ try {
 	interfaces.dual.ip = undefined;
 	assert.equal(await resolveSrtla("receiver.invalid"), "2001:db8::1");
 	const beforeValidation = validations;
-	fresh = true;
+	cached = false;
 	await resolveSrtla("receiver.invalid");
 	assert.equal(validations, beforeValidation + 1);
-	fresh = false;
+	cached = true;
 	const localReceiver = `${(0xfd00).toString(16)}::1`;
 	const localSource = `${(0xfd00).toString(16)}::2`;
 	cachedAnswers = [localReceiver];
