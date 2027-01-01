@@ -53,7 +53,11 @@ export type NetworkInterfaceMessage = {
 	};
 };
 
-import { NETIF_ERR_DUPIPV4, NETIF_ERR_HOTSPOT } from "./interface-addresses.ts";
+import {
+	NETIF_ERR_DUPIPV4,
+	NETIF_ERR_HOTSPOT,
+	selectSrtlaAddresses,
+} from "./interface-addresses.ts";
 
 export { NETIF_ERR_DUPIPV4, NETIF_ERR_HOTSPOT } from "./interface-addresses.ts";
 
@@ -150,6 +154,7 @@ function updateNetif() {
 				const enabled = interfaceState.isEnabled(name);
 				const error = netif[name] ? netif[name].error : 0;
 				newInterfaces[name] = {
+					ifindex: int.ifindex,
 					ip: inetAddr,
 					ipv6,
 					addresses,
@@ -305,15 +310,8 @@ export function netIfBuildMsg() {
 	return m;
 }
 
-function countActiveNetif() {
-	const netif = interfaceState.interfaces;
-	let count = 0;
-	for (const int in netif) {
-		// A link without an address cannot carry the stream
-		if (netif[int]?.enabled && (netif[int].ip ?? netif[int].ipv6)) count++;
-	}
-	return count;
-}
+const canStream = (netif: Record<string, NetworkInterface>) =>
+	selectSrtlaAddresses(netif, undefined, true).length > 0;
 
 export function handleNetif(
 	conn: WebSocket,
@@ -339,7 +337,9 @@ export function handleNetif(
 				return;
 			}
 		} else {
-			if (int.enabled && (int.ip ?? int.ipv6) && countActiveNetif() === 1) {
+			const netif = interfaceState.interfaces;
+			const rest = { ...netif, [msg.name]: { ...int, enabled: false } };
+			if (canStream(netif) && !canStream(rest)) {
 				notificationSend(
 					conn,
 					"netif_disable_all",

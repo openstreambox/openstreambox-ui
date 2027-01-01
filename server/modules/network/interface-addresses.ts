@@ -23,6 +23,7 @@ export const NETIF_ERR_DUPIPV4 = 0x01;
 export const NETIF_ERR_HOTSPOT = 0x02;
 
 type AddressInterface = {
+	ifindex?: number;
 	ip?: string;
 	ipv6?: string;
 	addresses?: import("./interface-discovery.ts").InterfaceAddress[];
@@ -31,6 +32,16 @@ type AddressInterface = {
 	error: number;
 };
 
+/** clat<ifindex> translates IPv4 over the link with that index: one uplink, not two. */
+function translatedLink(
+	name: string,
+	interfaces: Record<string, AddressInterface>,
+) {
+	return Object.values(interfaces).find(
+		({ ifindex }) => ifindex && name === `clat${ifindex}`,
+	);
+}
+
 export function selectSrtlaAddresses(
 	interfaces: Record<string, AddressInterface>,
 	localTarget?: string,
@@ -38,7 +49,14 @@ export function selectSrtlaAddresses(
 	receiverHasIpv4 = true,
 ) {
 	const addresses = new Set<string>();
-	for (const network of Object.values(interfaces)) {
+	const sourceOf = (network: AddressInterface) =>
+		(receiverHasIpv4 ? network.ip : undefined) ??
+		(receiverHasIpv6 && network.ipv6 && !isUla(network.ipv6)
+			? network.ipv6
+			: undefined);
+	for (const [name, network] of Object.entries(interfaces)) {
+		const link = translatedLink(name, interfaces);
+		if (link && (!link.enabled || sourceOf(link))) continue;
 		if (localTarget && isIP(localTarget) === 6) {
 			if (network.error & NETIF_ERR_DUPIPV4) continue;
 			const candidates =
@@ -49,11 +67,7 @@ export function selectSrtlaAddresses(
 			if (source) addresses.add(source);
 			continue;
 		}
-		const source =
-			(receiverHasIpv4 ? network.ip : undefined) ??
-			(receiverHasIpv6 && network.ipv6 && !isUla(network.ipv6)
-				? network.ipv6
-				: undefined);
+		const source = sourceOf(network);
 		if (!source) continue;
 		if (localTarget) {
 			// Preserve IPv4 LAN and hotspot receiver selection.

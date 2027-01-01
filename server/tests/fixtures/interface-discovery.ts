@@ -84,9 +84,9 @@ async function discover(links: IpInterface[], start = false) {
 	await promise;
 	unsubscribe();
 }
-/** The sources for a receiver that has A and AAAA records. */
-const sources = () =>
-	selectSrtlaAddresses(getNetworkInterfaces(), undefined, true);
+/** The sources for a receiver with an A record, and an AAAA record or not. */
+const sources = (receiverHasIpv6 = true) =>
+	selectSrtlaAddresses(getNetworkInterfaces(), undefined, receiverHasIpv6);
 const ifIpv6 = (...addresses: string[]) => (ipv6 ? addresses : []);
 const conn = { send: () => {} } as unknown as WebSocket;
 
@@ -114,6 +114,28 @@ try {
 	assert.equal(getNetworkInterfaces().wwan0?.error, 0);
 	handleNetif(conn, { name: "wwan0", ip: "", enabled: true });
 	assert.deepEqual(sources(), ifIpv6("2001:db8:7::2"));
+
+	// clat7 translates IPv4 over interface 7, so both are one modem. Its address
+	// is the one to use unless the sender can use the modem's own
+	const clat7 = link(9, "clat7", "192.0.0.2");
+	const modem = ipv6 ? "2001:db8:7::2" : "192.0.0.2";
+	await discover([eth0, wwan0, clat7]);
+	assert.deepEqual(sources(), ["198.51.100.2", modem]);
+	assert.deepEqual(sources(false), ["198.51.100.2", "192.0.0.2"]);
+
+	// Switching the modem off also takes its translated address away
+	handleNetif(conn, { name: "wwan0", ip: "", enabled: false });
+	assert.deepEqual(sources(), ["198.51.100.2"]);
+	assert.deepEqual(sources(false), ["198.51.100.2"]);
+	handleNetif(conn, { name: "wwan0", ip: "", enabled: true });
+
+	// Without another link, what carries the stream has to stay on
+	await discover([wwan0, clat7]);
+	handleNetif(conn, { name: "wwan0", ip: "", enabled: false });
+	handleNetif(conn, { name: "clat7", ip: "192.0.0.2", enabled: false });
+	assert.deepEqual(sources(), [modem]);
+	assert.equal(getNetworkInterfaces().wwan0?.enabled, true);
+	assert.equal(getNetworkInterfaces().clat7?.enabled, !ipv6);
 	console.log("interface discovery checks passed");
 } finally {
 	rmSync(directory, { recursive: true });

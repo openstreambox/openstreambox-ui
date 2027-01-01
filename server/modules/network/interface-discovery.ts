@@ -11,6 +11,7 @@ export type InterfaceAddress = {
 	dadfailed: boolean;
 };
 export type IpInterface = {
+	ifindex?: number;
 	ifname: string;
 	flags: string[];
 	address?: string;

@@ -1,6 +1,7 @@
 import type { InterfaceAddress } from "./interface-discovery.ts";
 
 export type NetworkInterface = {
+	ifindex?: number;
 	ipv6?: string;
 	addresses?: InterfaceAddress[];
 	ip?: string;

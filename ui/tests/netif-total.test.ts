@@ -30,7 +30,15 @@ test("a modem and the link that translates IPv4 for it count once", () => {
 		conns: "1 conns",
 		throughput: "2048 Kbps",
 	});
-	// The translated link is the one that the stream can use
+	// The sender uses the modem itself, or only the translated link
+	const ipv6 = "2001:db8::20";
+	expect(
+		netifTotal({
+			eth0: lan,
+			wwan0: { ...ipv6Modem, ipv6 },
+			clat3: translated,
+		}),
+	).toEqual({ conns: "2 conns", throughput: "3072 Kbps" });
 	expect(
 		netifTotal({
 			eth0: lan,
