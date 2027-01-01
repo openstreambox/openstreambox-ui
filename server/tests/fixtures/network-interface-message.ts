@@ -5,10 +5,11 @@ import type WebSocket from "ws";
 mock.module("../../helpers/logger.ts", () => ({
 	logger: { error: () => {}, info: () => {} },
 }));
+const notifications: string[] = [];
 mock.module("../../modules/ui/notifications.ts", () => ({
 	notificationBroadcast: () => {},
 	notificationRemove: () => {},
-	notificationSend: () => {},
+	notificationSend: (_conn: unknown, name: string) => notifications.push(name),
 }));
 mock.module("../../modules/ui/websocket-server.ts", () => ({
 	broadcastMsg: () => {},
@@ -37,6 +38,7 @@ for (const [index, name] of names.entries()) {
 			error: 0,
 		},
 		enumerable: true,
+		configurable: true,
 	});
 }
 
@@ -77,4 +79,27 @@ ordinary.enabled = false;
 const errorResponse = JSON.parse(JSON.stringify(netIfBuildMsg()));
 assert.equal(errorResponse.cell0.error, "duplicate IPv4 addr");
 assert.equal(errorResponse.cell0.enabled, false);
+
+// A link without an IPv4 address cannot carry the stream on its own
+for (const name of names) delete interfaces[name];
+const lan = { ip: "192.0.2.10", tp: 0, txb: 0, enabled: true, error: 0 };
+const ipv6Modem = { tp: 0, txb: 0, enabled: true, error: 0 };
+Object.assign(interfaces, { eth0: lan, wwan0: ipv6Modem });
+assert.deepEqual(notifications, []);
+handleNetif(conn, { name: "eth0", ip: lan.ip, enabled: false });
+assert.equal(lan.enabled, true);
+assert.deepEqual(notifications, ["netif_disable_all"]);
+
+// The page sends an empty address for it, other clients may send none
+for (const address of [{ ip: "" }, {}]) {
+	for (const enabled of [false, true]) {
+		handleNetif(conn, { name: "wwan0", ...address, enabled });
+		assert.equal(ipv6Modem.enabled, enabled);
+	}
+}
+handleNetif(conn, { name: "wwan0", ip: lan.ip, enabled: false });
+handleNetif(conn, { name: "eth0", ip: "", enabled: false });
+assert.equal(ipv6Modem.enabled, true);
+assert.equal(lan.enabled, true);
+assert.deepEqual(notifications, ["netif_disable_all"]);
 console.log("network response and toggle checks passed");

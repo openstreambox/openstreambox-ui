@@ -43,7 +43,7 @@ export type { NetworkInterface } from "./interface-state.ts";
 export type NetworkInterfaceMessage = {
 	netif: {
 		name: string;
-		ip: string;
+		ip?: string;
 		enabled: boolean | unknown;
 	};
 };
@@ -294,7 +294,8 @@ function countActiveNetif() {
 	const netif = interfaceState.interfaces;
 	let count = 0;
 	for (const int in netif) {
-		if (netif[int]?.enabled) count++;
+		// srtla_send can only use links with an IPv4 address
+		if (netif[int]?.enabled && netif[int].ip) count++;
 	}
 	return count;
 }
@@ -306,7 +307,7 @@ export function handleNetif(
 	const int = interfaceState.getInterface(msg.name);
 	if (!int) return;
 
-	if (int.ip !== msg.ip) return;
+	if ((int.ip ?? "") !== (msg.ip ?? "")) return;
 
 	if (msg.enabled === true || msg.enabled === false) {
 		if (msg.enabled) {
@@ -322,7 +323,7 @@ export function handleNetif(
 				return;
 			}
 		} else {
-			if (int.enabled && countActiveNetif() === 1) {
+			if (int.enabled && int.ip && countActiveNetif() === 1) {
 				notificationSend(
 					conn,
 					"netif_disable_all",
