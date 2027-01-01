@@ -50,6 +50,21 @@ export function queueUpdateGw() {
 	updateGwWrapper();
 }
 
+/** The default route from the link's own table, or the one its check just used. */
+async function defaultRouteOf(link: string, source: string, target: string) {
+	try {
+		const own = (await execP(`ip route show table ${link} default`)).stdout;
+		if (own.trim()) return own;
+	} catch {
+		// Not every link has a table that is named after it
+	}
+
+	const used = (await execP(`ip route get ${target} from ${source}`)).stdout;
+	const path = used.match(/( via \S+)? dev \S+/)?.[0];
+	if (!path) throw new Error(`no default route for ${link}`);
+	return `default${path}`;
+}
+
 async function updateGw() {
 	let addrs: Array<string>;
 	let fromCache = false;
@@ -92,7 +107,7 @@ async function updateGw() {
 	}
 
 	const netif = getNetworkInterfaces();
-	let goodIf: string | undefined;
+	let goodIf: { name: string; source: string; target: string } | undefined;
 	for (const addr of addrs) {
 		for (const i in netif) {
 			const networkInterface = netif[i];
@@ -114,7 +129,7 @@ async function updateGw() {
 				logger.info(`Internet reachable via ${i} (${networkInterface.ip})`);
 				if (!fromCache) dnsCacheValidate(CONNECTIVITY_CHECK_DOMAIN);
 
-				goodIf = i;
+				goodIf = { name: i, source: networkInterface.ip, target: addr };
 				break;
 			}
 		}
@@ -122,8 +137,11 @@ async function updateGw() {
 
 	if (goodIf) {
 		try {
-			const gw = (await execP(`ip route show table ${goodIf} default`)).stdout;
-			if (!gw.trim()) throw new Error(`no default route for ${goodIf}`);
+			const gw = await defaultRouteOf(
+				goodIf.name,
+				goodIf.source,
+				goodIf.target,
+			);
 			await clear_default_gws();
 
 			const route = `ip route add ${gw}`;

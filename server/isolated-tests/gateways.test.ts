@@ -13,6 +13,8 @@ let validations = 0;
 let probes: string[] = [];
 let routes: string[] = [];
 let tables: Record<string, string> = {};
+/** What "ip route get" prints for each source address. */
+let paths: Record<string, string> = {};
 let warnings: string[] = [];
 
 const time = await import("../helpers/time.ts");
@@ -25,7 +27,12 @@ mock.module("../helpers/exec.ts", () => ({
 	...exec,
 	execP: async (command: string) => {
 		const [, , action, ...rest] = command.trim().split(" ");
-		if (action === "show") return { stdout: tables[rest[1] ?? ""] };
+		const known = (output: string | undefined) => {
+			if (output === undefined) throw new Error(`failed: ${command}`);
+			return { stdout: output };
+		};
+		if (action === "show") return known(tables[rest[1] ?? ""]);
+		if (action === "get") return known(paths[rest[2] ?? ""]);
 		if (action === "add") {
 			if (!rest.length) throw new Error("incomplete command");
 			routes.push(rest.join(" "));
@@ -91,6 +98,7 @@ beforeEach(async () => {
 		usb0: "default via 198.51.100.1 dev usb0 \n",
 		wwan0: "",
 	};
+	paths = {};
 	// The next one is due, but too early to run before check().
 	queueUpdateGw();
 });
@@ -165,7 +173,27 @@ test("an interface without IPv4 is not probed in place of another", async () => 
 	expect(warnings).toEqual([]);
 });
 
-test("an interface without a route of its own leaves the default route", async () => {
+test("a link without a table of its own gets the route its check used", async () => {
+	// For example the link of an IPv4 translator beside an IPv6-only modem
+	const translated = { ip: "10.254.0.2", enabled: true, error: 0 };
+	interfaces = { eth0: lan, wwan0: ipv6Modem, clat2: translated };
+	working = { [translated.ip]: [IPV4] };
+	paths[translated.ip] =
+		`${IPV4} from 10.254.0.2 dev clat2 table 46002 uid 0 \n    cache \n`;
+	await check();
+	expect(routes).toEqual(["default dev clat2"]);
+
+	queueUpdateGw();
+	interfaces = { eth0: lan, usb0: usb };
+	working = { [usb.ip]: [IPV4] };
+	tables.usb0 = "";
+	paths[usb.ip] =
+		`${IPV4} from 198.51.100.20 via 198.51.100.1 dev usb0 uid 0 \n    cache \n`;
+	await check();
+	expect(routes).toEqual(["default via 198.51.100.1 dev usb0"]);
+});
+
+test("without any route to replace it, the default route stays", async () => {
 	interfaces = { eth0: lan, usb0: usb };
 	working = { [usb.ip]: [IPV4] };
 	tables.usb0 = "";
