@@ -18,7 +18,7 @@ for (const [name, fixture, message, argument] of [
 		"remote cache checks passed",
 	],
 	[
-		"remote cached dual-family answers choose IPv6 on IPv6-only uplinks",
+		"remote cached dual-family answers start with the uplink's family and take turns",
 		"remote-cache.ts",
 		"remote family checks passed",
 		"--ipv6-only",

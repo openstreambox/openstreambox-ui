@@ -74,14 +74,20 @@ if (process.argv.includes("--ipv6-only")) {
 	addresses = ["192.0.2.1", "2001:db8::1"];
 	await remoteConnect((url) => new FakeSocket(url) as unknown as WebSocket);
 	assert.equal(sockets[0]?.url.hostname, "[2001:db8::1]");
+	sockets[0]?.emit("open");
 	assert(networks.wan);
 	networks.wan.ip = "192.0.2.2";
-	await remoteConnect((url) => new FakeSocket(url) as unknown as WebSocket);
-	assert.equal(sockets[1]?.url.hostname, "192.0.2.1");
+	// The IPv4 address may be the one of a network without Internet access
+	for (const expected of ["192.0.2.1", "[2001:db8::1]", "192.0.2.1"]) {
+		await remoteConnect((url) => new FakeSocket(url) as unknown as WebSocket);
+		assert.equal(sockets.at(-1)?.url.hostname, expected);
+	}
 	networks.wan.ip = undefined;
 	addresses = ["2001:db8::1"];
-	await remoteConnect((url) => new FakeSocket(url) as unknown as WebSocket);
-	assert.equal(sockets[2]?.url.hostname, "[2001:db8::1]");
+	for (let attempt = 0; attempt < 2; attempt++) {
+		await remoteConnect((url) => new FakeSocket(url) as unknown as WebSocket);
+		assert.equal(sockets.at(-1)?.url.hostname, "[2001:db8::1]");
+	}
 	console.log("remote family checks passed");
 } else {
 	await remoteConnect((url) => new FakeSocket(url) as unknown as WebSocket);

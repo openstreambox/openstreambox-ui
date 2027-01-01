@@ -177,6 +177,8 @@ function remoteClose(conn: WebSocket) {
 	}
 }
 
+let cachedAttempts = 0;
+
 export async function remoteConnect(
 	createSocket: (url: URL) => WebSocket = (url) =>
 		// A cached address is still checked against the name in the certificate
@@ -207,7 +209,11 @@ export async function remoteConnect(
 			const ipv6Only =
 				!uplinks.some((network) => network.ip) &&
 				uplinks.some((network) => network.ipv6);
-			const cachedHost = cachedReceiverAddress(dnsRes.addrs, ipv6Only);
+			// A link with an address may have no Internet access over it, so take turns
+			const useIpv6 = cachedAttempts++ % 2 === 0 ? ipv6Only : !ipv6Only;
+			const cachedHost =
+				cachedReceiverAddress(dnsRes.addrs, useIpv6) ??
+				cachedReceiverAddress(dnsRes.addrs, ipv6Only);
 			if (!cachedHost) throw "No cached address";
 
 			host = cachedHost;
@@ -235,6 +241,7 @@ export async function remoteConnect(
 		logger.error(`remote error: ${err.message}`);
 	});
 	remoteWs.on("open", function () {
+		cachedAttempts = 0;
 		if (!fromCache) {
 			dnsCacheValidate(remoteEndpointHost);
 		}
