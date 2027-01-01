@@ -211,6 +211,9 @@ const lifecycle = new StreamLifecycle<
 					msg = "Failed to connect to the SRTLA server. Retrying...";
 				else if (error.includes("no available connections"))
 					msg = "All SRTLA connections failed. Trying to reconnect...";
+				else if (error.includes("Failed to parse any IP addresses"))
+					msg =
+						"srtla_send can't use any active connection, it may not support IPv6. Retrying...";
 				if (msg) notificationBroadcast("srtla", "error", msg, 5, true, false);
 			},
 		);

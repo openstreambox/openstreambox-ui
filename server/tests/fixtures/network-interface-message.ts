@@ -6,6 +6,7 @@ import type { NetworkInterface } from "../../modules/network/interface-state.ts"
 mock.module("../../helpers/logger.ts", () => ({
 	logger: { error: () => {}, info: () => {} },
 }));
+mock.module("../../modules/setup.ts", () => ({ setup: {} }));
 const notifications: string[] = [];
 mock.module("../../modules/ui/notifications.ts", () => ({
 	notificationBroadcast: () => {},

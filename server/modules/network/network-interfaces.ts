@@ -23,6 +23,7 @@ import type WebSocket from "ws";
 import { logger } from "../../helpers/logger.ts";
 import { ACTIVE_TO } from "../../helpers/shared.ts";
 import { getms } from "../../helpers/time.ts";
+import { setup } from "../setup.ts";
 import {
 	notificationBroadcast,
 	notificationRemove,
@@ -121,7 +122,10 @@ function updateNetif() {
 
 				if (isIgnoredInterfaceName(name)) continue;
 
-				const addresses = interfaceAddresses(int);
+				// The srtla_send of the BELABOX image cannot use IPv6
+				const addresses = interfaceAddresses(int).filter(
+					(a) => a.family === "inet" || setup.srtla_ipv6 === true,
+				);
 				const ipv4 = addresses.find((a) => a.family === "inet");
 				const inetAddr = ipv4?.address;
 				const ipv6 = selectIpv6(addresses);

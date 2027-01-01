@@ -77,8 +77,11 @@ mock.module("../modules/system/software-updates.ts", () => ({
 	isUpdating: () => false,
 	periodicCheckForSoftwareUpdates: updates,
 }));
+const notifications = mock(
+	(_name: string, _type: string, _message: string) => {},
+);
 mock.module("../modules/ui/notifications.ts", () => ({
-	notificationBroadcast: () => {},
+	notificationBroadcast: notifications,
 	notificationExists: () => false,
 }));
 mock.module("../modules/ui/status.ts", () => ({ sendStatus: () => {} }));
@@ -156,6 +159,7 @@ beforeEach(() => {
 		reload,
 		error,
 		updates,
+		notifications,
 	])
 		callback.mockClear();
 });
@@ -319,6 +323,15 @@ test("a stream with a cached address uses the name once that adds a link", async
 	} finally {
 		jest.useRealTimers();
 	}
+});
+
+test("a sender that cannot use any source address is reported", async () => {
+	await start(conn, {});
+	spawnLoop.mock.calls[0]?.[3](
+		"Failed to parse any IP addresses in /synthetic/ips\n",
+	);
+	expect(notifications.mock.calls[0]?.slice(0, 2)).toEqual(["srtla", "error"]);
+	expect(notifications.mock.calls[0]?.[2]).toContain("IPv6");
 });
 
 test("Stop tolerates source-file cleanup failure and admits the next start", async () => {

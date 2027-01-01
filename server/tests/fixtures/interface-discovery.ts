@@ -1,0 +1,106 @@
+import { mock } from "bun:test";
+import assert from "node:assert/strict";
+import {
+	chmodSync,
+	mkdtempSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { IpInterface } from "../../modules/network/interface-discovery.ts";
+
+/* From the output of "ip addr" to the addresses that srtla_send gets.
+   With --ipv6, the sender supports IPv6. */
+const ipv6 = process.argv.includes("--ipv6");
+
+mock.module("../../modules/setup.ts", () => ({
+	setup: ipv6 ? { srtla_ipv6: true } : {},
+}));
+mock.module("../../helpers/logger.ts", () => ({
+	logger: { error: console.error, info: () => {} },
+}));
+mock.module("../../modules/ui/notifications.ts", () => ({
+	notificationBroadcast: () => {},
+	notificationRemove: () => {},
+	notificationSend: () => {},
+}));
+mock.module("../../modules/ui/websocket-server.ts", () => ({
+	broadcastMsg: () => {},
+	buildMsg: () => "",
+}));
+mock.module("../../modules/wifi/wifi-device-list.ts", () => ({
+	wifiDeviceListAdd: () => {},
+	wifiDeviceListStartUpdate: () => {},
+	wifiDeviceListEndUpdate: () => false,
+}));
+mock.module("../../modules/wifi/wifi-interfaces.ts", () => ({
+	wifiUpdateDevices: () => {},
+}));
+
+const directory = mkdtempSync(join(tmpdir(), "belaui-ip-"));
+const output = join(directory, "addr.json");
+writeFileSync(
+	join(directory, "ip"),
+	`#!/bin/sh\n[ "$*" = "-j -s addr" ] && cat "${output}"\n`,
+);
+chmodSync(join(directory, "ip"), 0o755);
+process.env.PATH = `${directory}:${process.env.PATH}`;
+
+function link(ifindex: number, ifname: string, ...addresses: string[]) {
+	return {
+		ifindex,
+		ifname,
+		flags: ["UP", "LOWER_UP"],
+		addr_info: addresses.map((local) => ({
+			family: local.includes(":") ? ("inet6" as const) : ("inet" as const),
+			local,
+			prefixlen: local.includes(":") ? 64 : 24,
+			scope: "global",
+		})),
+	};
+}
+
+const {
+	getNetworkInterfaces,
+	initNetworkInterfaceMonitoring,
+	netIfBuildMsg,
+	onNetworkInterfacesChange,
+} = await import("../../modules/network/network-interfaces.ts");
+const { selectSrtlaAddresses } = await import(
+	"../../modules/network/interface-addresses.ts"
+);
+
+/** Let the next poll see these links and wait until it took them over. */
+async function discover(links: IpInterface[], start = false) {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	const unsubscribe = onNetworkInterfacesChange(resolve);
+	writeFileSync(`${output}.new`, JSON.stringify(links));
+	renameSync(`${output}.new`, output);
+	if (start) initNetworkInterfaceMonitoring();
+	await promise;
+	unsubscribe();
+}
+/** The sources for a receiver that has A and AAAA records. */
+const sources = () =>
+	selectSrtlaAddresses(getNetworkInterfaces(), undefined, true);
+const ifIpv6 = (...addresses: string[]) => (ipv6 ? addresses : []);
+
+try {
+	const eth0 = link(2, "eth0", "198.51.100.2", "2001:db8:2::2");
+	const wwan0 = link(7, "wwan0", "2001:db8:7::2");
+
+	// Without the setting, an address that the sender cannot use is nowhere
+	await discover([eth0, wwan0], true);
+	assert.deepEqual(sources(), ["198.51.100.2", ...ifIpv6("2001:db8:7::2")]);
+	assert.deepEqual(
+		selectSrtlaAddresses(getNetworkInterfaces(), "2001:db8:2::9"),
+		ifIpv6("2001:db8:2::2"),
+	);
+	assert.deepEqual([netIfBuildMsg().wwan0?.ipv6], [ifIpv6("2001:db8:7::2")[0]]);
+	console.log("interface discovery checks passed");
+} finally {
+	rmSync(directory, { recursive: true });
+}
+process.exit(0);
