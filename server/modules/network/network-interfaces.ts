@@ -182,9 +182,9 @@ function updateNetif() {
 			// Detect duplicate IP adddresses and set error status
 			for (const i in newInterfaces) {
 				const newInterface = newInterfaces[i];
+				clearNetifDup(newInterface);
 				if (!newInterface?.ip) continue;
 
-				clearNetifDup(newInterface);
 				const currentValue = intAddrs[newInterface.ip];
 
 				if (currentValue === undefined) {
@@ -322,7 +322,8 @@ export function handleNetif(
 	const int = interfaceState.getInterface(msg.name);
 	if (!int) return;
 
-	if ((int.ip ?? int.ipv6 ?? "") !== (msg.ip ?? "")) return;
+	const ip = msg.ip ?? "";
+	if (ip !== (int.ip ?? "") && ip !== int.ipv6) return;
 
 	if (msg.enabled === true || msg.enabled === false) {
 		if (msg.enabled) {

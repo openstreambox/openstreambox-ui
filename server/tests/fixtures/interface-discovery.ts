@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type WebSocket from "ws";
 import type { IpInterface } from "../../modules/network/interface-discovery.ts";
 
 /* From the output of "ip addr" to the addresses that srtla_send gets.
@@ -64,6 +65,7 @@ function link(ifindex: number, ifname: string, ...addresses: string[]) {
 
 const {
 	getNetworkInterfaces,
+	handleNetif,
 	initNetworkInterfaceMonitoring,
 	netIfBuildMsg,
 	onNetworkInterfacesChange,
@@ -86,6 +88,7 @@ async function discover(links: IpInterface[], start = false) {
 const sources = () =>
 	selectSrtlaAddresses(getNetworkInterfaces(), undefined, true);
 const ifIpv6 = (...addresses: string[]) => (ipv6 ? addresses : []);
+const conn = { send: () => {} } as unknown as WebSocket;
 
 try {
 	const eth0 = link(2, "eth0", "198.51.100.2", "2001:db8:2::2");
@@ -99,6 +102,18 @@ try {
 		ifIpv6("2001:db8:2::2"),
 	);
 	assert.deepEqual([netIfBuildMsg().wwan0?.ipv6], [ifIpv6("2001:db8:7::2")[0]]);
+
+	// Two modems report the same IPv4 address, so neither can be used
+	const wwan1 = link(8, "wwan1", "192.0.2.2");
+	await discover([link(7, "wwan0", "192.0.2.2", "2001:db8:7::2"), wwan1]);
+	assert.deepEqual(sources(), []);
+
+	// The first one keeps only its IPv6 address and can be switched on again,
+	// also by a client that only knows the field for the IPv4 address
+	await discover([wwan0, wwan1]);
+	assert.equal(getNetworkInterfaces().wwan0?.error, 0);
+	handleNetif(conn, { name: "wwan0", ip: "", enabled: true });
+	assert.deepEqual(sources(), ifIpv6("2001:db8:7::2"));
 	console.log("interface discovery checks passed");
 } finally {
 	rmSync(directory, { recursive: true });
