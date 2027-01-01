@@ -80,6 +80,8 @@ export async function checkConnectivity(
 		options.path = CONNECTIVITY_CHECK_PATH;
 		options.host = remoteAddr;
 		options.timeout = 4000;
+		// A kept-alive connection would hide a changed or missing route
+		options.agent = false;
 
 		if (localAddress) {
 			options.localAddress = localAddress;

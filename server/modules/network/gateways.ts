@@ -54,7 +54,7 @@ async function updateGw() {
 	let addrs: Array<string>;
 	let fromCache = false;
 	try {
-		const resolveResult = await dnsCacheResolve(CONNECTIVITY_CHECK_DOMAIN);
+		const resolveResult = await dnsCacheResolve(CONNECTIVITY_CHECK_DOMAIN, "a");
 		addrs = resolveResult.addrs;
 		fromCache = resolveResult.fromCache;
 	} catch (err) {
@@ -73,21 +73,31 @@ async function updateGw() {
 		}
 	}
 
-	notificationBroadcast(
-		"no_internet",
-		"warning",
-		"No Internet connectivity via the default connection, re-checking all connections...",
-		10,
-		true,
-		false,
-	);
+	// A link without IPv4 is enough. Asked by name, the system picks the family.
+	const ipv6Works =
+		Object.values(getNetworkInterfaces()).some((i) => !i.ip) &&
+		(await checkConnectivity(CONNECTIVITY_CHECK_DOMAIN));
+	if (ipv6Works) {
+		logger.info("Internet reachable over IPv6");
+		notificationRemove("no_internet");
+	} else {
+		notificationBroadcast(
+			"no_internet",
+			"warning",
+			"No Internet connectivity via the default connection, re-checking all connections...",
+			10,
+			true,
+			false,
+		);
+	}
 
 	const netif = getNetworkInterfaces();
 	let goodIf: string | undefined;
 	for (const addr of addrs) {
 		for (const i in netif) {
 			const networkInterface = netif[i];
-			if (!networkInterface) continue;
+			// Without an address of its own, the probe would use another interface
+			if (!networkInterface?.ip) continue;
 
 			const error = netIfGetErrorMsg(networkInterface);
 			if (error) {
@@ -113,6 +123,7 @@ async function updateGw() {
 	if (goodIf) {
 		try {
 			const gw = (await execP(`ip route show table ${goodIf} default`)).stdout;
+			if (!gw.trim()) throw new Error(`no default route for ${goodIf}`);
 			await clear_default_gws();
 
 			const route = `ip route add ${gw}`;
@@ -124,10 +135,11 @@ async function updateGw() {
 			return true;
 		} catch (err) {
 			logger.warn(`Error updating the default route: ${err}`);
+			return false;
 		}
 	}
 
-	return false;
+	return ipv6Works;
 }
 
 export async function updateGwWrapper() {
