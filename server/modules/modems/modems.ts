@@ -176,7 +176,9 @@ async function handleModemConfig(
 	const updatedConfig: ModemConfig = {
 		autoconfig: msg.autoconfig,
 		apn: msg.apn,
-		ip_family: isModemIpFamily(msg.ip_family) ? msg.ip_family : "ipv4",
+		ip_family: isModemIpFamily(msg.ip_family)
+			? msg.ip_family
+			: modem.config.ip_family,
 		username: msg.username,
 		password: msg.password,
 		roaming: msg.roaming,

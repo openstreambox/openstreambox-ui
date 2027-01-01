@@ -51,3 +51,20 @@ test("operator-profile copy preserves the configured IP family", async () => {
 	expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
 	expect(stdout).toBe("operator profile checks passed\n");
 });
+
+test("saving other modem settings without an IP family keeps the current one", async () => {
+	const fixture = fileURLToPath(
+		new URL("./fixtures/modem-family-save.ts", import.meta.url),
+	);
+	const child = Bun.spawn([process.execPath, fixture], {
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [code, stdout, stderr] = await Promise.all([
+		child.exited,
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+	]);
+	expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+	expect(stdout).toBe("modem save checks passed\n");
+});

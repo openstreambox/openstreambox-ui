@@ -250,6 +250,7 @@ One of the following payloads:
       "roaming": false,
       "autoconfig": true,
       "apn": "internet",
+      "ip_family": "ipv4v6",
       "username": "",
       "password": "",
       "network": "",
@@ -260,11 +261,13 @@ One of the following payloads:
 { "modems": { "scan": { "device": "0" } } }
 ```
 
-`config` requires all fields with the listed types; `network_type` must be one
-of the modem's supported types, and `network` must be empty, the saved network,
-or a network from the latest scan. After applying the settings the server
-broadcasts the `status` update for the modem. `scan` starts a network scan for
-the given modem ID; results arrive through `status`.
+`config` requires all fields except `ip_family` with the listed types;
+`network_type` must be one of the modem's supported types, and `network` must be
+empty, the saved network, or a network from the latest scan. `ip_family` is
+`ipv4`, `ipv4v6` or `ipv6`; without it the modem keeps its current setting.
+After applying the settings the server broadcasts the `status` update for the
+modem. `scan` starts a network scan for the given modem ID; results arrive
+through `status`.
 
 ### `logout`
 
