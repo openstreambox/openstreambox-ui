@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	jest,
+	mock,
+	test,
+} from "bun:test";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type WebSocket from "ws";
@@ -7,6 +15,7 @@ import type { ConfigParameters } from "../modules/streaming/config-validation.ts
 let active = false;
 let listener: (() => void | Promise<void>) | undefined;
 let wanAddresses = ["192.0.2.1"];
+let namedAddresses: string[] | undefined;
 let localAddresses: string[] = [];
 const directories = new Set<string>();
 const spawnLoop = mock(
@@ -20,6 +29,7 @@ const spawnLoop = mock(
 const supervisor = {
 	start: mock(() => {}),
 	spawnLoop,
+	signal: mock((_command: string, _signal: string) => {}),
 	stop: mock(async () => {}),
 };
 let publish = async (_addresses: string[]) => {};
@@ -96,7 +106,8 @@ mock.module("../modules/streaming/pipelines.ts", () => ({
 		preparation.overlay(...args),
 }));
 mock.module("../modules/streaming/srtla.ts", () => ({
-	genSrtlaIpList: () => wanAddresses,
+	genSrtlaIpList: (receiver: string) =>
+		(receiver === "receiver.invalid" && namedAddresses) || wanAddresses,
 	genSrtalIpListForLocalIpAddress: () => localAddresses,
 	resolveSrtla: (address: string) => preparation.resolveSrtla(address),
 	setSrtlaIpList: setAddresses,
@@ -133,11 +144,19 @@ const { start, stop } = await import("../modules/streaming/streamloop.ts");
 const conn = {} as WebSocket;
 beforeEach(() => {
 	wanAddresses = ["192.0.2.1"];
+	namedAddresses = undefined;
 	publish = async () => {};
 	localAddresses = [];
 	directories.clear();
 	Object.assign(preparation, defaults);
-	for (const callback of [spawnLoop, setAddresses, reload, error, updates])
+	for (const callback of [
+		spawnLoop,
+		supervisor.signal,
+		setAddresses,
+		reload,
+		error,
+		updates,
+	])
 		callback.mockClear();
 });
 afterEach(stop);
@@ -225,6 +244,80 @@ describe("stream startup integration", () => {
 				await expect(access(dirname(currentPipeline))).rejects.toThrow();
 			});
 		}
+	}
+});
+
+async function afterRetry() {
+	jest.advanceTimersByTime(2000);
+	for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
+test("a link that needs the receiver's other address family takes over", async () => {
+	await start(conn, {});
+	// The receiver was looked up for the links of the start.
+	wanAddresses = [];
+	let answers = 0;
+	preparation.resolveSrtla = async (address) => {
+		if (++answers < 2) throw new Error("DNS is not ready on the new link");
+		wanAddresses = ["2001:db8::2"];
+		return address;
+	};
+	jest.useFakeTimers();
+	try {
+		await listener?.();
+		expect(setAddresses).toHaveBeenLastCalledWith([]);
+		await afterRetry();
+		expect(setAddresses).toHaveBeenLastCalledWith(["2001:db8::2"]);
+		expect(supervisor.signal).not.toHaveBeenCalled();
+		expect(active).toBe(true);
+
+		// Nothing is looked up again once there is a source, or after Stop.
+		await afterRetry();
+		expect(answers).toBe(2);
+		wanAddresses = [];
+		const pending = listener?.();
+		await stop();
+		await pending;
+		await afterRetry();
+		expect(answers).toBe(3);
+		expect(setAddresses).toHaveBeenLastCalledWith([]);
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
+test("a stream with a cached address uses the name once that adds a link", async () => {
+	const receiver = () => spawnLoop.mock.calls[0]?.[1]()[1];
+	let answers = 0;
+	preparation.resolveSrtla = async (name) =>
+		++answers < 3 ? "203.0.113.1" : name;
+	jest.useFakeTimers();
+	try {
+		await start(conn, { srtla_addr: "receiver.invalid" });
+		expect(receiver()).toBe("203.0.113.1");
+
+		// DNS is asked until it answers, which alone is no reason for a restart.
+		await afterRetry();
+		await afterRetry();
+		await afterRetry();
+		expect(answers).toBe(3);
+		expect(supervisor.signal).not.toHaveBeenCalled();
+		expect(receiver()).toBe("203.0.113.1");
+
+		// A modem that only has IPv6 comes up.
+		namedAddresses = ["192.0.2.1", "2001:db8::2"];
+		await listener?.();
+		expect(setAddresses).toHaveBeenLastCalledWith(namedAddresses);
+		expect(supervisor.signal.mock.calls).toEqual([
+			["/synthetic/srtla_send", "SIGTERM"],
+		]);
+		expect(receiver()).toBe("receiver.invalid");
+
+		await listener?.();
+		expect(answers).toBe(4);
+		expect(supervisor.signal).toHaveBeenCalledTimes(1);
+	} finally {
+		jest.useRealTimers();
 	}
 });
 
