@@ -34,6 +34,8 @@
   14 - support for the modem manager
 */
 
+import { isIPv6 } from "node:net";
+
 import WebSocket, { type RawData } from "ws";
 
 import { logger } from "../../helpers/logger.ts";
@@ -201,11 +203,17 @@ async function remoteConnect() {
 
 	logger.info("remote: trying to connect");
 
-	const remoteWsUrl = new URL(`${remoteEndpointProtocol}://${host}`);
+	const remoteWsUrl = new URL(
+		`${remoteEndpointProtocol}://${isIPv6(host) ? `[${host}]` : host}`,
+	);
 	remoteWsUrl.pathname = remoteEndpointPath;
 
 	remoteStatusHandled = false;
-	remoteWs = new WebSocket(remoteWsUrl);
+	// A cached address is still checked against the name in the certificate
+	remoteWs = new WebSocket(remoteWsUrl, {
+		servername: remoteEndpointHost,
+		headers: { Host: remoteEndpointHost },
+	} as WebSocket.ClientOptions);
 	markConnectionActive(
 		remoteWs,
 		getms() + remoteConnectTimeout - remoteTimeout,

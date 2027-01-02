@@ -16,6 +16,7 @@
 */
 
 import { ws } from "../ui/websocket.ts";
+import { netifTotal, toKbps } from "./netif-total.ts";
 
 type NetworkInterface = {
 	error: string;
@@ -77,36 +78,29 @@ function genNetifEntry(
 
 export function updateNetif(netifs: Record<string, NetworkInterface>) {
 	const modemList = [];
-	let totalKbps = 0;
-	let enabledCount = 0;
 
 	for (const i in netifs) {
 		const data = netifs[i];
-		if (data.enabled) enabledCount++;
-		const tpKbps = Math.round((data.tp * 8) / 1024);
-		totalKbps += tpKbps;
-
 		modemList.push(
 			genNetifEntry(
 				data.error,
 				data.enabled,
 				i,
 				data.ip || "",
-				`${tpKbps} Kbps`,
+				`${toKbps(data.tp)} Kbps`,
 			),
 		);
 	}
 
 	if (Object.keys(netifs).length > 1) {
+		const total = netifTotal(netifs);
 		modemList.unshift(
 			genNetifEntry(
 				undefined,
 				undefined,
 				"Total",
-				enabledCount === Object.keys(netifs).length
-					? `${enabledCount} conns`
-					: `${enabledCount} / ${Object.keys(netifs).length} conns`,
-				`${totalKbps} Kbps`,
+				total.conns,
+				total.throughput,
 				true,
 			),
 		);

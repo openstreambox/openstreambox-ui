@@ -69,7 +69,7 @@ function resolveP(
 			}, DNS_TIMEOUT);
 		}
 
-		let ipv4Res: ResolveResult = null;
+		let ipv4Res: ResolveResult | undefined;
 		if (rrtype === undefined || rrtype === "a") {
 			resolver.resolve4(hostname, (err, address) => {
 				ipv4Res = err ? null : address;
@@ -77,7 +77,7 @@ function resolveP(
 			});
 		}
 
-		let ipv6Res: ResolveResult = null;
+		let ipv6Res: ResolveResult | undefined;
 		if (rrtype === undefined || rrtype === "aaaa") {
 			resolver.resolve6(hostname, (err, address) => {
 				ipv6Res = err ? null : address;
@@ -86,8 +86,13 @@ function resolveP(
 		}
 
 		const returnResults = () => {
-			// If querying both for A and AAAA records, wait for the IPv4 result
-			if (rrtype === undefined && ipv4Res === undefined) return;
+			// If querying both for A and AAAA records, wait for the IPv4 result,
+			// and for the IPv6 one as well if there is no IPv4 address
+			if (
+				rrtype === undefined &&
+				(ipv4Res === undefined || (!ipv4Res && ipv6Res === undefined))
+			)
+				return;
 
 			let res: ResolveResult = null;
 			if (ipv4Res) {

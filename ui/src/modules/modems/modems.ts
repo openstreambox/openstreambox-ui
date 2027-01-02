@@ -185,7 +185,10 @@ function renderDeviceCard(
 	): ModemUserConfig => {
 		const network_type = String(deviceCard.find(".network-type-input").val());
 		const roaming = Boolean(deviceCard.find(".roaming-input").prop("checked"));
-		const network = String(deviceCard.find(".network-selection-input").val());
+		// val() leaves out a disabled option, such as a saved but forbidden network
+		const network = String(
+			deviceCard.find(".network-selection-input").prop("value"),
+		);
 		const autoconfig = Boolean(
 			deviceCard.find(".autoconfig-input").prop("checked"),
 		);
@@ -317,16 +320,17 @@ export function updateModemsState(msg: StatusResponseMessage["modems"]) {
 		}
 
 		const networkSelect = deviceCard.find(".network-selection-input");
+		// The results of a scan arrive without the rest of the modem's state
+		const networksUpdate: Partial<ModemsResponseModemFull> = modemStatusUpdate;
 		if (
-			isFullModemState &&
-			(modemStatusUpdate.available_networks ||
-				modemStatusUpdate.config ||
-				networkSelect.find("option").length === 0)
+			networksUpdate.available_networks ||
+			(isFullModemState &&
+				(networksUpdate.config || networkSelect.find("option").length === 0))
 		) {
 			const selectedNetwork =
-				modemStatusUpdate.config?.network ?? modem?.config?.network;
+				networksUpdate.config?.network ?? modem?.config?.network;
 			const availableNetworks =
-				modemStatusUpdate.available_networks ||
+				networksUpdate.available_networks ||
 				(modem ? modem.available_networks : {});
 			const auto = {
 				"": {
@@ -357,7 +361,7 @@ export function updateModemsState(msg: StatusResponseMessage["modems"]) {
 			updateOptionList(networkSelect, [auto, options], selectedNetwork);
 
 			// Re-enable the scan button after receiving the results
-			if (modemStatusUpdate.available_networks) {
+			if (networksUpdate.available_networks) {
 				const scanButton = deviceCard.find(".network-scan-button");
 				scanButton.prop("disabled", false);
 				scanButton.text("Scan");
