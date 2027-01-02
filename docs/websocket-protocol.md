@@ -210,10 +210,11 @@ ignored while streaming or while a software update is running; the server sends
 ```
 
 The server only applies the change if the name exists and its current IPv4
-address matches `ip` (a stale UI value is ignored). The change triggers the
-network interface listeners used for routing and streaming handover. Enabling
-an interface that has an error flag, or disabling the last
-enabled interface, fails with a notification (`netif_enable_error`,
+address matches `ip` (a stale UI value is ignored). For an interface without an
+IPv4 address, `ip` is its IPv6 address or an empty string. The change triggers
+the network interface listeners used for routing and streaming handover.
+Enabling an interface that has an error flag, or disabling the last enabled
+interface with an address, fails with a notification (`netif_enable_error`,
 `netif_disable_all`). The server always answers with the full current `netif`
 snapshot.
 
@@ -250,6 +251,7 @@ One of the following payloads:
       "roaming": false,
       "autoconfig": true,
       "apn": "internet",
+      "ip_family": "ipv4v6",
       "username": "",
       "password": "",
       "network": "",
@@ -260,11 +262,13 @@ One of the following payloads:
 { "modems": { "scan": { "device": "0" } } }
 ```
 
-`config` requires all fields with the listed types; `network_type` must be one
-of the modem's supported types, and `network` must be empty, the saved network,
-or a network from the latest scan. After applying the settings the server
-broadcasts the `status` update for the modem. `scan` starts a network scan for
-the given modem ID; results arrive through `status`.
+`config` requires all fields except `ip_family` with the listed types;
+`network_type` must be one of the modem's supported types, and `network` must be
+empty, the saved network, or a network from the latest scan. `ip_family` is
+`ipv4`, `ipv4v6` or `ipv6`; without it the modem keeps its current setting.
+After applying the settings the server broadcasts the `status` update for the
+modem. `scan` starts a network scan for the given modem ID; results arrive
+through `status`.
 
 ### `logout`
 
@@ -339,8 +343,9 @@ Map of interface name to:
 `ip` is the IPv4 address, `tp` is the transmit byte count delta since the
 previous one-second poll (the UI converts it to Kbps), and `error` is present
 only when the interface is disabled due to a conflict (`WiFi hotspot` or
-`duplicate IPv4 addr`). Interfaces are broadcast once per second to active
-clients.
+`duplicate IPv4 addr`). An interface without an IPv4 address has no `ip`. Its
+IPv6 address is in `ipv6` if `srtla_ipv6` is set in `setup.json`. Interfaces are
+broadcast once per second to active clients.
 
 ### `sensors`, `revisions`, `acodecs`, `pipelines`
 

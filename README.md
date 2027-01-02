@@ -29,6 +29,10 @@ The installer downloads the latest published release. To deploy the current chec
   ```
 - To get back to the default belaUI, you can then run `sudo bash /opt/belaUI/reset-to-default.sh` through SSH.
 
+## IPv6 uplinks
+
+A modem on an IPv6-only network can carry the stream if `srtla_send` supports IPv6. The one in the BELABOX image does not, so belaUI gives it IPv4 addresses only. After replacing it with one that does, add `"srtla_ipv6": true` to `/opt/belaUI/setup.json` and restart belaUI. The `ip` command must be newer than iproute2 4.15 (see `ip -V`; 5.15 and 6.19 are tested).
+
 ## Development
 
 ### Prerequisites

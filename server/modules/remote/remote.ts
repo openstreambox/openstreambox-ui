@@ -1,3 +1,7 @@
+import {
+	bracketHost,
+	cachedReceiverAddress,
+} from "../../helpers/ip-addresses.ts";
 /*
     belaUI - web UI for the BELABOX project
     Copyright (C) 2020-2022 BELABOX project
@@ -34,8 +38,7 @@
   14 - support for the modem manager
 */
 
-import { isIPv6 } from "node:net";
-
+import { URL } from "node:url";
 import WebSocket, { type RawData } from "ws";
 
 import { logger } from "../../helpers/logger.ts";
@@ -46,6 +49,7 @@ import { extractMessage } from "../../helpers/types.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { dnsCacheResolve, dnsCacheValidate } from "../network/dns.ts";
 import { queueUpdateGw } from "../network/gateways.ts";
+import { getNetworkInterfaces } from "../network/network-interfaces.ts";
 import { setup } from "../setup.ts";
 import { addAuthedSocket } from "../ui/auth.ts";
 import { type StatusResponseMessage, sendInitialStatus } from "../ui/status.ts";
@@ -173,7 +177,16 @@ function remoteClose(conn: WebSocket) {
 	}
 }
 
-async function remoteConnect() {
+let cachedAttempts = 0;
+
+export async function remoteConnect(
+	createSocket: (url: URL) => WebSocket = (url) =>
+		// A cached address is still checked against the name in the certificate
+		new WebSocket(url, {
+			servername: remoteEndpointHost,
+			headers: { Host: remoteEndpointHost },
+		} as WebSocket.ClientOptions),
+) {
 	if (remoteConnectTimer !== undefined) {
 		clearTimeout(remoteConnectTimer);
 		remoteConnectTimer = undefined;
@@ -189,8 +202,18 @@ async function remoteConnect() {
 		fromCache = dnsRes.fromCache;
 
 		if (fromCache) {
+			// A bonding toggle does not disable remote connectivity.
+			const uplinks = Object.values(getNetworkInterfaces()).filter(
+				(network) => !network.error,
+			);
+			const ipv6Only =
+				!uplinks.some((network) => network.ip) &&
+				uplinks.some((network) => network.ipv6);
+			// A link with an address may have no Internet access over it, so take turns
+			const useIpv6 = cachedAttempts++ % 2 === 0 ? ipv6Only : !ipv6Only;
 			const cachedHost =
-				dnsRes.addrs[Math.floor(Math.random() * dnsRes.addrs.length)];
+				cachedReceiverAddress(dnsRes.addrs, useIpv6) ??
+				cachedReceiverAddress(dnsRes.addrs, ipv6Only);
 			if (!cachedHost) throw "No cached address";
 
 			host = cachedHost;
@@ -204,16 +227,12 @@ async function remoteConnect() {
 	logger.info("remote: trying to connect");
 
 	const remoteWsUrl = new URL(
-		`${remoteEndpointProtocol}://${isIPv6(host) ? `[${host}]` : host}`,
+		`${remoteEndpointProtocol}://${bracketHost(host)}`,
 	);
 	remoteWsUrl.pathname = remoteEndpointPath;
 
 	remoteStatusHandled = false;
-	// A cached address is still checked against the name in the certificate
-	remoteWs = new WebSocket(remoteWsUrl, {
-		servername: remoteEndpointHost,
-		headers: { Host: remoteEndpointHost },
-	} as WebSocket.ClientOptions);
+	remoteWs = createSocket(remoteWsUrl);
 	markConnectionActive(
 		remoteWs,
 		getms() + remoteConnectTimeout - remoteTimeout,
@@ -222,6 +241,7 @@ async function remoteConnect() {
 		logger.error(`remote error: ${err.message}`);
 	});
 	remoteWs.on("open", function () {
+		cachedAttempts = 0;
 		if (!fromCache) {
 			dnsCacheValidate(remoteEndpointHost);
 		}

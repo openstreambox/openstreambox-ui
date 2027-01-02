@@ -20,18 +20,16 @@
 */
 
 import type WebSocket from "ws";
-
 import { logger } from "../../helpers/logger.ts";
 import { extractMessage } from "../../helpers/types.ts";
-
 import {
 	type ConnectionUUID,
 	nmConnGetFields,
 	nmConnSetFields,
 	nmDisconnect,
 } from "../network/network-manager.ts";
-
 import { setGsmOperatorName } from "./gsm-operators-cache.ts";
+import { isModemIpFamily } from "./ip-family.ts";
 import { mmSetNetworkTypes } from "./mmcli.ts";
 import { modemNetworkScan } from "./modem-network-scan.ts";
 import {
@@ -49,6 +47,7 @@ type ModemConfigMessage = {
 		roaming?: boolean;
 		autoconfig?: boolean;
 		apn?: unknown;
+		ip_family?: unknown;
 		username?: unknown;
 		password?: unknown;
 		network?: unknown;
@@ -120,6 +119,7 @@ async function handleModemConfig(
 		(msg.roaming !== true && msg.roaming !== false) ||
 		(msg.autoconfig !== true && msg.autoconfig !== false) ||
 		typeof msg.apn !== "string" ||
+		(msg.ip_family !== undefined && !isModemIpFamily(msg.ip_family)) ||
 		typeof msg.username !== "string" ||
 		typeof msg.password !== "string" ||
 		typeof msg.network !== "string" ||
@@ -176,6 +176,9 @@ async function handleModemConfig(
 	const updatedConfig: ModemConfig = {
 		autoconfig: msg.autoconfig,
 		apn: msg.apn,
+		ip_family: isModemIpFamily(msg.ip_family)
+			? msg.ip_family
+			: modem.config.ip_family,
 		username: msg.username,
 		password: msg.password,
 		roaming: msg.roaming,

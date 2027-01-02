@@ -1,12 +1,21 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	jest,
+	mock,
+	test,
+} from "bun:test";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type WebSocket from "ws";
 import type { ConfigParameters } from "../modules/streaming/config-validation.ts";
 
 let active = false;
-let listener: (() => void) | undefined;
+let listener: (() => void | Promise<void>) | undefined;
 let wanAddresses = ["192.0.2.1"];
+let namedAddresses: string[] | undefined;
 let localAddresses: string[] = [];
 const directories = new Set<string>();
 const spawnLoop = mock(
@@ -20,9 +29,11 @@ const spawnLoop = mock(
 const supervisor = {
 	start: mock(() => {}),
 	spawnLoop,
+	signal: mock((_command: string, _signal: string) => {}),
 	stop: mock(async () => {}),
 };
-const setAddresses = mock((_addresses: string[]) => {});
+let publish = async (_addresses: string[]) => {};
+const setAddresses = mock((addresses: string[]) => publish(addresses));
 const reload = mock(() => {});
 const error = mock(() => {});
 const updates = mock(() => {
@@ -55,7 +66,7 @@ mock.module("../modules/network/bcrpt.ts", () => ({
 	getBcrptLowMtu: () => false,
 }));
 mock.module("../modules/network/network-interfaces.ts", () => ({
-	onNetworkInterfacesChange: (callback: () => void) => {
+	onNetworkInterfacesChange: (callback: () => void | Promise<void>) => {
 		listener = callback;
 		return () => {
 			listener = undefined;
@@ -66,8 +77,11 @@ mock.module("../modules/system/software-updates.ts", () => ({
 	isUpdating: () => false,
 	periodicCheckForSoftwareUpdates: updates,
 }));
+const notifications = mock(
+	(_name: string, _type: string, _message: string) => {},
+);
 mock.module("../modules/ui/notifications.ts", () => ({
-	notificationBroadcast: () => {},
+	notificationBroadcast: notifications,
 	notificationExists: () => false,
 }));
 mock.module("../modules/ui/status.ts", () => ({ sendStatus: () => {} }));
@@ -95,10 +109,12 @@ mock.module("../modules/streaming/pipelines.ts", () => ({
 		preparation.overlay(...args),
 }));
 mock.module("../modules/streaming/srtla.ts", () => ({
-	genSrtlaIpList: () => wanAddresses,
+	genSrtlaIpList: (receiver: string) =>
+		(receiver === "receiver.invalid" && namedAddresses) || wanAddresses,
 	genSrtalIpListForLocalIpAddress: () => localAddresses,
 	resolveSrtla: (address: string) => preparation.resolveSrtla(address),
 	setSrtlaIpList: setAddresses,
+	shutdownSrtla: () => setAddresses([]),
 	restartSrtla: reload,
 }));
 mock.module("../modules/streaming/streaming.ts", () => ({
@@ -131,10 +147,20 @@ const { start, stop } = await import("../modules/streaming/streamloop.ts");
 const conn = {} as WebSocket;
 beforeEach(() => {
 	wanAddresses = ["192.0.2.1"];
+	namedAddresses = undefined;
+	publish = async () => {};
 	localAddresses = [];
 	directories.clear();
 	Object.assign(preparation, defaults);
-	for (const callback of [spawnLoop, setAddresses, reload, error, updates])
+	for (const callback of [
+		spawnLoop,
+		supervisor.signal,
+		setAddresses,
+		reload,
+		error,
+		updates,
+		notifications,
+	])
 		callback.mockClear();
 });
 afterEach(stop);
@@ -156,9 +182,10 @@ describe("stream startup integration", () => {
 		expect(setAddresses).toHaveBeenLastCalledWith(localAddresses);
 		expect(spawnLoop).toHaveBeenCalledTimes(2);
 		localAddresses = [];
-		listener?.();
+		await listener?.();
 		expect(setAddresses).toHaveBeenLastCalledWith([]);
-		expect(reload).toHaveBeenCalledTimes(1);
+		// The source publisher now owns signalling after a changed file is written.
+		expect(reload).not.toHaveBeenCalled();
 		expect(active).toBe(true);
 		await stop();
 		expect(listener).toBeUndefined();
@@ -222,4 +249,173 @@ describe("stream startup integration", () => {
 			});
 		}
 	}
+});
+
+async function afterRetry() {
+	jest.advanceTimersByTime(2000);
+	for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
+test("a link that needs the receiver's other address family takes over", async () => {
+	await start(conn, {});
+	// The receiver was looked up for the links of the start.
+	wanAddresses = [];
+	let answers = 0;
+	preparation.resolveSrtla = async (address) => {
+		if (++answers < 2) throw new Error("DNS is not ready on the new link");
+		wanAddresses = ["2001:db8::2"];
+		return address;
+	};
+	jest.useFakeTimers();
+	try {
+		await listener?.();
+		expect(setAddresses).toHaveBeenLastCalledWith([]);
+		await afterRetry();
+		expect(setAddresses).toHaveBeenLastCalledWith(["2001:db8::2"]);
+		expect(supervisor.signal).not.toHaveBeenCalled();
+		expect(active).toBe(true);
+
+		// Nothing is looked up again once there is a source, or after Stop.
+		await afterRetry();
+		expect(answers).toBe(2);
+		wanAddresses = [];
+		const pending = listener?.();
+		await stop();
+		await pending;
+		await afterRetry();
+		expect(answers).toBe(3);
+		expect(setAddresses).toHaveBeenLastCalledWith([]);
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
+test("a stream with a cached address uses the name once that adds a link", async () => {
+	const receiver = () => spawnLoop.mock.calls[0]?.[1]()[1];
+	let answers = 0;
+	preparation.resolveSrtla = async (name) =>
+		++answers < 3 ? "203.0.113.1" : name;
+	jest.useFakeTimers();
+	try {
+		await start(conn, { srtla_addr: "receiver.invalid" });
+		expect(receiver()).toBe("203.0.113.1");
+
+		// DNS is asked until it answers, which alone is no reason for a restart.
+		await afterRetry();
+		await afterRetry();
+		await afterRetry();
+		expect(answers).toBe(3);
+		expect(supervisor.signal).not.toHaveBeenCalled();
+		expect(receiver()).toBe("203.0.113.1");
+
+		// A modem that only has IPv6 comes up.
+		namedAddresses = ["192.0.2.1", "2001:db8::2"];
+		await listener?.();
+		expect(setAddresses).toHaveBeenLastCalledWith(namedAddresses);
+		expect(supervisor.signal.mock.calls).toEqual([
+			["/synthetic/srtla_send", "SIGTERM"],
+		]);
+		expect(receiver()).toBe("receiver.invalid");
+
+		await listener?.();
+		expect(answers).toBe(4);
+		expect(supervisor.signal).toHaveBeenCalledTimes(1);
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
+test("a sender that cannot use any source address is reported", async () => {
+	await start(conn, {});
+	spawnLoop.mock.calls[0]?.[3](
+		"Failed to parse any IP addresses in /synthetic/ips\n",
+	);
+	expect(notifications.mock.calls[0]?.slice(0, 2)).toEqual(["srtla", "error"]);
+	expect(notifications.mock.calls[0]?.[2]).toContain("IPv6");
+});
+
+test("Stop tolerates source-file cleanup failure and admits the next start", async () => {
+	await start(conn, {});
+	publish = async (addresses) => {
+		if (!addresses.length) throw new Error("source cleanup failed");
+	};
+	await stop();
+	expect(active).toBe(false);
+	publish = async () => {};
+	await start(conn, {});
+	expect(active).toBe(true);
+});
+test("Stop during async source publication prevents late spawning", async () => {
+	let entered!: () => void;
+	let release!: () => void;
+	const ready = new Promise<void>((resolve) => {
+		entered = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	publish = async (addresses) => {
+		if (addresses.length) {
+			entered();
+			await gate;
+		}
+	};
+	const starting = start(conn, {});
+	await ready;
+	await stop();
+	release();
+	await starting;
+	expect(spawnLoop).not.toHaveBeenCalled();
+	expect(active).toBe(false);
+});
+
+test("shutdown detaches discovery and blocks new stream producers before cleanup", async () => {
+	const modulePath = "../modules/streaming/streamloop.ts";
+	const runtime: typeof import("../modules/streaming/streamloop.ts") =
+		await import(`${modulePath}?shutdown-regression`);
+	await runtime.start(conn, {});
+	expect(listener).toBeDefined();
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	publish = async (addresses) => {
+		if (!addresses.length) await gate;
+	};
+	const stopping = runtime.shutdown();
+	expect(listener).toBeUndefined();
+	const count = spawnLoop.mock.calls.length;
+	await runtime.start(conn, {});
+	expect(spawnLoop.mock.calls).toHaveLength(count);
+	release();
+	await stopping;
+	expect(active).toBe(false);
+});
+
+test("discovery handover during initial publication queues the current source list", async () => {
+	let entered!: () => void;
+	let release!: () => void;
+	const writing = new Promise<void>((resolve) => {
+		entered = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let first = true;
+	publish = async () => {
+		if (first) {
+			first = false;
+			entered();
+			await gate;
+		}
+	};
+	const starting = start(conn, {});
+	await writing;
+	const subscribed = listener;
+	wanAddresses = ["192.0.2.3"];
+	await subscribed?.();
+	release();
+	await starting;
+	expect(subscribed).toBeDefined();
+	expect(setAddresses).toHaveBeenLastCalledWith(["192.0.2.3"]);
 });

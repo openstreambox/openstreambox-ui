@@ -19,7 +19,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type WebSocket from "ws";
-import { isLocalIp } from "../../helpers/ip-addresses.ts";
+import { isLocalIp, normalizeIp } from "../../helpers/ip-addresses.ts";
 import { logger } from "../../helpers/logger.ts";
 import { getConfig, saveConfig } from "../config.ts";
 import { getBcrptLowMtu } from "../network/bcrpt.ts";
@@ -52,8 +52,8 @@ import {
 	genSrtalIpListForLocalIpAddress,
 	genSrtlaIpList,
 	resolveSrtla,
-	restartSrtla,
 	setSrtlaIpList,
+	shutdownSrtla,
 } from "./srtla.ts";
 import { StreamLifecycle } from "./start-lifecycle.ts";
 import {
@@ -64,21 +64,34 @@ import {
 	validateConfig,
 } from "./streaming.ts";
 
+const SOURCE_RETRY = 2000; // in ms
+
+let shuttingDown = false;
 let removeNetworkListener: (() => void) | undefined;
 async function stopProcesses() {
 	removeNetworkListener?.();
 	removeNetworkListener = undefined;
-	await supervisor.stop();
+	try {
+		await supervisor.stop();
+	} finally {
+		try {
+			await setSrtlaIpList([]);
+		} catch (error) {
+			logger.error(error);
+		}
+	}
 }
 
 function pathsFor(address: string) {
 	return isLocalIp(address)
 		? genSrtalIpListForLocalIpAddress(address)
-		: genSrtlaIpList();
+		: genSrtlaIpList(address);
 }
 
 type StartRequest = { params: unknown; conn?: WebSocket; senderId?: string };
 type ReadyStream = ValidatedStream & {
+	/** As configured; srtlaAddr is what the sender gets, maybe an address from the cache */
+	receiver: string;
 	pipelineFile: string;
 	dispose: () => Promise<void>;
 };
@@ -130,28 +143,59 @@ const lifecycle = new StreamLifecycle<
 				pipeline.acodec ? config.acodec : undefined,
 			);
 			signal.throwIfAborted();
-			return { ...validated, srtlaAddr, pipelineFile, dispose };
+			const receiver = normalizeIp(validated.srtlaAddr);
+			return { ...validated, receiver, srtlaAddr, pipelineFile, dispose };
 		} catch (error) {
 			await dispose();
 			throw error;
 		}
 	},
-	launch(ready) {
+	async launch(ready, signal) {
 		const paths = pathsFor(ready.srtlaAddr);
 		if (!paths.length)
 			throw new Error("Failed to start, no available network connections");
-		setSrtlaIpList(paths);
-		if (setBitrate(ready.config) === null) throw new Error("Invalid bitrate");
-		supervisor.start();
-		removeNetworkListener = onNetworkInterfacesChange(() => {
+		let watching = true;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		const updateLater = () => {
+			clearTimeout(retry);
+			retry = setTimeout(updateSources, SOURCE_RETRY);
+			retry.unref();
+		};
+		const updateSources = async () => {
 			try {
+				if (!watching || signal.aborted) return;
+				const sources = pathsFor(ready.srtlaAddr).length;
+				let restart = false;
+				if (!sources || ready.srtlaAddr !== ready.receiver) {
+					// The links left may need the receiver's other address family,
+					// and an address from the cache has only one
+					const addr = await resolveSrtla(ready.receiver).catch(
+						() => ready.srtlaAddr,
+					);
+					if (!watching || signal.aborted) return;
+					restart = addr !== ready.srtlaAddr && pathsFor(addr).length > sources;
+					if (restart) ready.srtlaAddr = addr;
+					if (addr !== ready.receiver || !pathsFor(addr).length) updateLater();
+				}
 				// An empty list during a handover is valid; retain the listener for recovery.
-				setSrtlaIpList(pathsFor(ready.srtlaAddr));
-				restartSrtla();
+				await setSrtlaIpList(pathsFor(ready.srtlaAddr));
+				if (restart) supervisor.signal(srtlaSendExec, "SIGTERM");
 			} catch (error) {
 				logger.error(error);
 			}
-		});
+		};
+		const unsubscribe = onNetworkInterfacesChange(updateSources);
+		removeNetworkListener = () => {
+			watching = false;
+			clearTimeout(retry);
+			unsubscribe();
+		};
+		if (ready.srtlaAddr !== ready.receiver) updateLater();
+		await setSrtlaIpList(paths);
+		signal.throwIfAborted();
+		if (setBitrate(ready.config) === null) throw new Error("Invalid bitrate");
+		supervisor.start();
+
 		supervisor.spawnLoop(
 			srtlaSendExec,
 			() => [
@@ -167,6 +211,9 @@ const lifecycle = new StreamLifecycle<
 					msg = "Failed to connect to the SRTLA server. Retrying...";
 				else if (error.includes("no available connections"))
 					msg = "All SRTLA connections failed. Trying to reconnect...";
+				else if (error.includes("Failed to parse any IP addresses"))
+					msg =
+						"srtla_send can't use any active connection, it may not support IPv6. Retrying...";
 				if (msg) notificationBroadcast("srtla", "error", msg, 5, true, false);
 			},
 		);
@@ -225,8 +272,17 @@ const lifecycle = new StreamLifecycle<
 	},
 });
 
+export async function shutdown() {
+	shuttingDown = true;
+	removeNetworkListener?.();
+	removeNetworkListener = undefined;
+	const stopping = lifecycle.stop();
+	const draining = shutdownSrtla();
+	await Promise.all([stopping, draining]);
+}
+
 export async function start(conn: WebSocket, params: ConfigParameters) {
-	if (getIsStreaming() || isUpdating()) {
+	if (shuttingDown || getIsStreaming() || isUpdating()) {
 		sendStatus(conn);
 		return;
 	}
@@ -259,6 +315,7 @@ export function setAutostart(value: unknown) {
 
 export function initAutostart() {
 	bootAutostart(getConfig().autostart === true, () => {
+		if (shuttingDown) return;
 		void lifecycle
 			.start({ params: { ...getConfig() } }, true)
 			.catch((error) => logger.error(`Autostart failed: ${error}`));
